@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="sw">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>Nguo Tanzania - E-commerce Demo</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React & ReactDOM CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/react@18.2.0/umd/react.development.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/react-dom@18.2.0/umd/react-dom.development.js"></script>
+    <!-- Babel for JSX (in-browser) -->
+    <script src="https://cdn.jsdelivr.net/npm/@babel/standalone/babel.min.js"></script>
+    <!-- Heroicons (simplified via Unicode, but we'll use simple emoji/icons) -->
+    <style>
+        /* Smooth transitions and chatbot positioning */
+        .chatbot-container { position: fixed; bottom: 20px; right: 20px; z-index: 1000; }
+        .chat-window { width: 300px; max-width: 80vw; height: 400px; display: flex; flex-direction: column; background: white; border-radius: 1rem; box-shadow: 0 10px 25px rgba(0,0,0,0.1); overflow: hidden; transition: all 0.2s; }
+        .message-bubble { max-width: 85%; padding: 8px 12px; border-radius: 18px; margin: 4px 0; word-wrap: break-word; }
+        .bot-message { background-color: #e5e7eb; align-self: flex-start; border-bottom-left-radius: 4px; }
+        .user-message { background-color: #4f46e5; color: white; align-self: flex-end; border-bottom-right-radius: 4px; }
+        .admin-badge { background-color: #ef4444; color: white; font-size: 0.7rem; padding: 2px 6px; border-radius: 20px; margin-left: 8px; }
+        /* Simulate database via localStorage */
+    </style>
+</head>
+<body class="bg-gray-100">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // ---------- MOCK DATA & LOCALSTORAGE HELPERS ----------
+        // Bidhaa za nguo (za kudumu)
+        const PRODUCTS = [
+            { id: 1, name: "T-Shirt ya Pamba", price: 15000, category: "Mashavu", image: "https://picsum.photos/id/20/200/150", stock: 20 },
+            { id: 2, name: "Jeans Slim", price: 45000, category: "Jeans", image: "https://picsum.photos/id/24/200/150", stock: 15 },
+            { id: 3, name: "Kanzu Nyeupe", price: 85000, category: "Kanzu", image: "https://picsum.photos/id/26/200/150", stock: 5 },
+            { id: 4, name: "Dress ya Wanawake", price: 55000, category: "Dresses", image: "https://picsum.photos/id/30/200/150", stock: 12 },
+            { id: 5, name: "Kofia ya Kanzu", price: 12000, category: "Accessories", image: "https://picsum.photos/id/33/200/150", stock: 8 }
+        ];
+
+        // Initialize localStorage data if empty
+        function initLocalStorage() {
+            if (!localStorage.getItem('ecomm_users')) {
+                const defaultUsers = [
+                    { id: 1, name: "Demo User", email: "demo@example.com", password: "123456", role: "customer" },
+                    { id: 2, name: "Admin", email: "admin@example.com", password: "admin123", role: "admin" }
+                ];
+                localStorage.setItem('ecomm_users', JSON.stringify(defaultUsers));
+            }
+            if (!localStorage.getItem('ecomm_orders')) {
+                localStorage.setItem('ecomm_orders', JSON.stringify([]));
+            }
+            if (!localStorage.getItem('ecomm_contact_messages')) {
+                localStorage.setItem('ecomm_contact_messages', JSON.stringify([]));
+            }
+            // Cart is stored separately
+        }
+        initLocalStorage();
+
+        // Helpers
+        function getUsers() { return JSON.parse(localStorage.getItem('ecomm_users')); }
+        function saveUsers(users) { localStorage.setItem('ecomm_users', JSON.stringify(users)); }
+        function getOrders() { return JSON.parse(localStorage.getItem('ecomm_orders')); }
+        function saveOrders(orders) { localStorage.setItem('ecomm_orders', JSON.stringify(orders)); }
+        function getMessages() { return JSON.parse(localStorage.getItem('ecomm_contact_messages')); }
+        function saveMessages(msgs) { localStorage.setItem('ecomm_contact_messages', JSON.stringify(msgs)); }
+
+        // Current logged in user (global state in React will manage)
+        
+        // ---------- REACT COMPONENTS ----------
+        const { useState, useEffect } = React;
+
+        // Context-like using props drilling, but we'll keep simple with root state
+        const App = () => {
+            const [currentUser, setCurrentUser] = useState(null);
+            const [cart, setCart] = useState([]);
+            const [currentPage, setCurrentPage] = useState('home'); // home, cart, checkout, login, register, accountOrders, adminDashboard, adminOrders, adminMessages, contact
+            const [selectedProduct, setSelectedProduct] = useState(null);
+            const [orderSuccess, setOrderSuccess] = useState(false);
+
+            // Load cart from localStorage on mount
+            useEffect(() => {
+                const savedCart = localStorage.getItem('ecomm_cart');
+                if (savedCart) setCart(JSON.parse(savedCart));
+                // check session user
+                const sessionUser = localStorage.getItem('ecomm_session');
+                if (sessionUser) setCurrentUser(JSON.parse(sessionUser));
+            }, []);
+
+            // Save cart to localStorage whenever it changes
+            useEffect(() => {
+                localStorage.setItem('ecomm_cart', JSON.stringify(cart));
+            }, [cart]);
+
+            const login = (email, password) => {
+                const users = getUsers();
+                const user = users.find(u => u.email === email && u.password === password);
+                if (user) {
+                    const { password, ...safeUser } = user;
+                    setCurrentUser(safeUser);
+                    localStorage.setItem('ecomm_session', JSON.stringify(safeUser));
+                    return true;
+                }
+                return false;
+            };
+
+            const logout = () => {
+                setCurrentUser(null);
+                localStorage.removeItem('ecomm_session');
+                setCurrentPage('home');
+            };
+
+            const register = (name, email, password) => {
+                const users = getUsers();
+                if (users.find(u => u.email === email)) return false;
+                const newUser = { id: Date.now(), name, email, password, role: 'customer' };
+                const updated = [...users, newUser];
+                saveUsers(updated);
+                const { password: _, ...safeUser } = newUser;
+                setCurrentUser(safeUser);
+                localStorage.setItem('ecomm_session', JSON.stringify(safeUser));
+                return true;
+            };
+
+            const addToCart = (product, quantity = 1) => {
+                setCart(prev => {
+                    const existing = prev.find(item => item.id === product.id);
+                    if (existing) {
+                        return prev.map(item => item.id === product.id ? { ...item, quantity: item.quantity + quantity } : item);
+                    }
+                    return [...prev, { ...product, quantity }];
+                });
+            };
+
+            const removeFromCart = (productId) => {
+                setCart(prev => prev.filter(item => item.id !== productId));
+            };
+
+            const updateQuantity = (productId, qty) => {
+                if (qty <= 0) {
+                    removeFromCart(productId);
+                    return;
+                }
+                setCart(prev => prev.map(item => item.id === productId ? { ...item, quantity: qty } : item));
+            };
+
+            const clearCart = () => setCart([]);
+
+            const totalCartItems = cart.reduce((sum, i) => sum + i.quantity, 0);
+            const totalCartPrice = cart.reduce((sum, i) => sum + (i.price * i.quantity), 0);
+
+            const placeOrder = (shippingAddress, paymentMethod) => {
+                if (!currentUser) {
+                    alert("Tafadhali ingia kwanza kabla ya kuweka order.");
+                    setCurrentPage('login');
+                    return false;
+                }
+                if (cart.length === 0) return false;
+                const newOrder = {
+                    id: Date.now(),
+                    userId: currentUser.id,
+                    userEmail: currentUser.email,
+                    items: cart.map(item => ({ productId: item.id, name: item.name, quantity: item.quantity, price: item.price })),
+                    total: totalCartPrice,
+                    status: 'pending', // pending, paid, shipped, delivered, cancelled
+                    date: new Date().toISOString(),
+                    shippingAddress,
+                    paymentMethod
+                };
+                const orders = getOrders();
+                saveOrders([newOrder, ...orders]);
+                clearCart();
+                setOrderSuccess(true);
+                setTimeout(() => setOrderSuccess(false), 3000);
+                setCurrentPage('accountOrders');
+                return true;
+            };
+
+            // Helper to get user orders
+            const getUserOrders = () => {
+                const orders = getOrders();
+                if (!currentUser) return [];
+                if (currentUser.role === 'admin') return orders;
+                return orders.filter(o => o.userId === currentUser.id);
+            };
+
+            const updateOrderStatus = (orderId, newStatus) => {
+                const orders = getOrders();
+                const updated = orders.map(o => o.id === orderId ? { ...o, status: newStatus } : o);
+                saveOrders(updated);
+                // force re-render by refreshing page state - we'll just re-render via state trick
+                setCurrentPage(prev => prev === 'adminOrders' ? 'adminDashboard' : 'adminOrders');
+                setTimeout(() => setCurrentPage(prev => prev === 'adminDashboard' ? 'adminOrders' : 'adminDashboard'), 10);
+            };
+
+            // Navigation component
+            const Navbar = () => (
+                <nav className="bg-indigo-700 text-white p-4 shadow-md">
+                    <div className="container mx-auto flex flex-wrap justify-between items-center">
+                        <h1 className="text-xl font-bold cursor-pointer" onClick={() => setCurrentPage('home')}>👕 Nguo Tanzania</h1>
+                        <div className="flex gap-4 items-center flex-wrap">
+                            <button onClick={() => setCurrentPage('home')} className="hover:underline">Nyumbani</button>
+                            <button onClick={() => setCurrentPage('cart')} className="hover:underline relative">
+                                🛒 Rukwama {totalCartItems > 0 && <span className="bg-red-500 text-xs rounded-full px-1 ml-1">{totalCartItems}</span>}
+                            </button>
+                            <button onClick={() => setCurrentPage('contact')} className="hover:underline">💬 Wasiliana</button>
+                            {currentUser ? (
+                                <>
+                                    <button onClick={() => setCurrentPage('accountOrders')} className="hover:underline">👤 {currentUser.name}</button>
+                                    {currentUser.role === 'admin' && (
+                                        <button onClick={() => setCurrentPage('adminDashboard')} className="hover:underline bg-red-600 px-2 py-1 rounded">⚙️ Admin</button>
+                                    )}
+                                    <button onClick={logout} className="hover:underline">🚪 Toka</button>
+                                </>
+                            ) : (
+                                <>
+                                    <button onClick={() => setCurrentPage('login')} className="hover:underline">Ingia</button>
+                                    <button onClick={() => setCurrentPage('register')} className="hover:underline">Jisajili</button>
+                                </>
+                            )}
+                        </div>
+                    </div>
+                </nav>
+            );
+
+            // Home page: product grid
+            const HomePage = () => (
+                <div className="container mx-auto px-4 py-8">
+                    <h2 className="text-2xl font-bold mb-6">Nguo Bora Tanzania</h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+                        {PRODUCTS.map(prod => (
+                            <div key={prod.id} className="bg-white rounded-lg shadow overflow-hidden">
+                                <img src={prod.image} alt={prod.name} className="w-full h-48 object-cover" />
+                                <div className="p-4">
+                                    <h3 className="font-bold text-lg">{prod.name}</h3>
+                                    <p className="text-gray-600">{prod.category}</p>
+                                    <p className="text-indigo-600 font-bold mt-2">Tsh {prod.price.toLocaleString()}</p>
+                                    <button onClick={() => addToCart(prod)} className="mt-3 w-full bg-indigo-600 text-white py-1 rounded hover:bg-indigo-700">
+                                        Ongeza kwenye Rukwama
+                                    </button>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+
+            // Cart Page
+            const CartPage = () => {
+                if (cart.length === 0) return <div className="container mx-auto p-8 text-center">Rukwama yako ni tupu. <button onClick={() => setCurrentPage('home')} className="text-indigo-600">Endelea kununua</button></div>;
+                return (
+                    <div className="container mx-auto px-4 py-8">
+                        <h2 className="text-2xl font-bold mb-6">Rukwama Yangu</h2>
+                        <div className="grid md:grid-cols-3 gap-8">
+                            <div className="md:col-span-2">
+                                {cart.map(item => (
+                                    <div key={item.id} className="flex justify-between items-center border-b py-4">
+                                        <div>
+                                            <h3 className="font-semibold">{item.name}</h3>
+                                            <p>Tsh {item.price.toLocaleString()}</p>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <input type="number" min="1" value={item.quantity} onChange={(e) => updateQuantity(item.id, parseInt(e.target.value))} className="w-16 border rounded p-1" />
+                                            <button onClick={() => removeFromCart(item.id)} className="text-red-500">Futa</button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                            <div className="bg-gray-100 p-4 rounded-lg">
+                                <h3 className="font-bold text-lg">Muhtasari</h3>
+                                <p>Jumla ya bidhaa: {totalCartItems}</p>
+                                <p className="text-xl font-bold">Jumla: Tsh {totalCartPrice.toLocaleString()}</p>
+                                <button onClick={() => setCurrentPage('checkout')} className="w-full bg-green-600 text-white py-2 rounded mt-4">Endelea Kulipa</button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            };
+
+            // Checkout with Payment Simulation
+            const CheckoutPage = () => {
+                const [address, setAddress] = useState('');
+                const [city, setCity] = useState('');
+                const [phone, setPhone] = useState('');
+                const [paymentMethod, setPaymentMethod] = useState('card');
+                const [cardNumber, setCardNumber] = useState('');
+                if (cart.length === 0) {
+                    return <div className="container mx-auto p-8 text-center">Hakuna bidhaa kwenye rukwama. <button onClick={() => setCurrentPage('home')}>Nunua sasa</button></div>;
+                }
+                const handleSubmit = (e) => {
+                    e.preventDefault();
+                    if (!address || !city || !phone) {
+                        alert("Tafadhali jaza taarifa zote za usafirishaji.");
+                        return;
+                    }
+                    // Demo payment simulation - no real charge
+                    const shippingAddr = `${address}, ${city}, Simu: ${phone}`;
+                    const success = placeOrder(shippingAddr, paymentMethod);
+                    if (success) alert("Order imewekwa kikamilifu! Hili ni demo, hakuna malipo halisi yamefanyika.");
+                };
+                return (
+                    <div className="container mx-auto px-4 py-8 max-w-2xl">
+                        <h2 className="text-2xl font-bold mb-4">Malipo (Demo Mode)</h2>
+                        <form onSubmit={handleSubmit} className="bg-white p-6 rounded shadow">
+                            <h3 className="font-semibold text-lg mb-2">Taarifa za Usafirishaji</h3>
+                            <input type="text" placeholder="Anwani kamili" className="w-full border p-2 mb-2 rounded" value={address} onChange={e => setAddress(e.target.value)} required />
+                            <input type="text" placeholder="Jiji" className="w-full border p-2 mb-2 rounded" value={city} onChange={e => setCity(e.target.value)} required />
+                            <input type="tel" placeholder="Namba ya simu" className="w-full border p-2 mb-4 rounded" value={phone} onChange={e => setPhone(e.target.value)} required />
+                            <h3 className="font-semibold text-lg mb-2">Njia ya Malipo (Demo)</h3>
+                            <select className="w-full border p-2 mb-2 rounded" value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)}>
+                                <option value="card">Kadi ya Benki (Demo)</option>
+                                <option value="mpesa">M-Pesa (Demo)</option>
+                                <option value="tigo">Tigo Pesa (Demo)</option>
+                            </select>
+                            {paymentMethod === 'card' && (
+                                <input type="text" placeholder="Namba ya kadi (demo: 4111 1111 1111 1111)" className="w-full border p-2 mb-2 rounded" value={cardNumber} onChange={e => setCardNumber(e.target.value)} />
+                            )}
+                            <p className="text-sm text-gray-500 mb-4">⚠️ Hii ni mfano wa kujifunza tu. Hakuna malipo halisi yatakayotolewa kwenye akaunti yako.</p>
+                            <button type="submit" className="w-full bg-green-600 text-white py-2 rounded">Thibitisha na Kulipa (Demo)</button>
+                        </form>
+                    </div>
+                );
+            };
+
+            // Login Component
+            const LoginPage = () => {
+                const [email, setEmail] = useState('');
+                const [password, setPassword] = useState('');
+                const handleSubmit = (e) => {
+                    e.preventDefault();
+                    if (login(email, password)) {
+                        setCurrentPage('home');
+                    } else {
+                        alert("Email au password si sahihi.");
+                    }
+                };
+                return (
+                    <div className="container mx-auto max-w-md px-4 py-12">
+                        <div className="bg-white p-6 rounded shadow">
+                            <h2 className="text-2xl font-bold mb-4">Ingia</h2>
+                            <form onSubmit={handleSubmit}>
+                                <input type="email" placeholder="Barua pepe" className="w-full border p-2 mb-3 rounded" value={email} onChange={e => setEmail(e.target.value)} required />
+                                <input type="password" placeholder="Nenosiri" className="w-full border p-2 mb-4 rounded" value={password} onChange={e => setPassword(e.target.value)} required />
+                                <button type="submit" className="w-full bg-indigo-600 text-white py-2 rounded">Ingia</button>
+                            </form>
+                            <p className="mt-4 text-center">Demo: demo@example.com / 123456 au admin@example.com / admin123</p>
+                            <button onClick={() => setCurrentPage('register')} className="mt-2 text-indigo-600">Huna akaunti? Jisajili</button>
+                        </div>
+                    </div>
+                );
+            };
+
+            const RegisterPage = () => {
+                const [name, setName] = useState('');
+                const [email, setEmail] = useState('');
+                const [password, setPassword] = useState('');
+                const handleSubmit = (e) => {
+                    e.preventDefault();
+                    if (register(name, email, password)) {
+                        setCurrentPage('home');
+                    } else {
+                        alert("Email tayari ipo au kuna tatizo.");
+                    }
+                };
+                return (
+                    <div className="container mx-auto max-w-md px-4 py-12">
+                        <div className="bg-white p-6 rounded shadow">
+                            <h2 className="text-2xl font-bold mb-4">Jisajili</h2>
+                            <form onSubmit={handleSubmit}>
+                                <input type="text" placeholder="Jina lako" className="w-full border p-2 mb-3 rounded" value={name} onChange={e => setName(e.target.value)} required />
+                                <input type="email" placeholder="Barua pepe" className="w-full border p-2 mb-3 rounded" value={email} onChange={e => setEmail(e.target.value)} required />
+                                <input type="password" placeholder="Nenosiri" className="w-full border p-2 mb-4 rounded" value={password} onChange={e => setPassword(e.target.value)} required />
+                                <button type="submit" className="w-full bg-indigo-600 text-white py-2 rounded">Sajili</button>
+                            </form>
+                            <button onClick={() => setCurrentPage('login')} className="mt-2 text-indigo-600">Tayari una akaunti? Ingia</button>
+                        </div>
+                    </div>
+                );
+            };
+
+            // Account Orders
+            const AccountOrdersPage = () => {
+                const orders = getUserOrders();
+                if (!currentUser) return <div className="container mx-auto p-8 text-center">Tafadhali ingia kuona orders zako. <button onClick={() => setCurrentPage('login')}>Ingia</button></div>;
+                return (
+                    <div className="container mx-auto px-4 py-8">
+                        <h2 className="text-2xl font-bold mb-4">Maagizo Yangu</h2>
+                        {orders.length === 0 && <p>Huna order yoyote bado. <button onClick={() => setCurrentPage('home')} className="text-indigo-600">Nunua bidhaa</button></p>}
+                        <div className="space-y-4">
+                            {orders.map(order => (
+                                <div key={order.id} className="bg-white p-4 rounded shadow">
+                                    <div className="flex justify-between flex-wrap">
+                                        <span><strong>Order #:</strong> {order.id}</span>
+                                        <span><strong>Tarehe:</strong> {new Date(order.date).toLocaleDateString()}</span>
+                                        <span className={`px-2 py-1 rounded text-white text-sm ${order.status === 'pending' ? 'bg-yellow-500' : order.status === 'paid' ? 'bg-blue-500' : order.status === 'shipped' ? 'bg-purple-500' : 'bg-green-500'}`}>{order.status}</span>
+                                    </div>
+                                    <div className="mt-2">
+                                        {order.items.map((item, idx) => <div key={idx}>{item.name} x{item.quantity} = Tsh {(item.price * item.quantity).toLocaleString()}</div>)}
+                                    </div>
+                                    <div className="mt-2 font-bold">Jumla: Tsh {order.total.toLocaleString()}</div>
+                                    <div className="text-sm text-gray-600">Anwani: {order.shippingAddress}</div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                );
+            };
+
+            // Admin Dashboard
+            const AdminDashboard = () => {
+                if (!currentUser || currentUser.role !== 'admin') return <div className="p-8 text-center">Sehemu ya admin tu. <button onClick={() => setCurrentPage('home')}>Rudi Nyumbani</button></div>;
+                const orders = getOrders();
+                const messages = getMessages();
+                return (
+                    <div className="container mx-auto px-4 py-8">
+                        <h2 className="text-2xl font-bold mb-4">Dashboard ya Admin</h2>
+                        <div className="grid md:grid-cols-3 gap-4 mb-8">
+                            <div className="bg-white p-4 rounded shadow text-center"><span className="text-3xl font-bold">{orders.length}</span><br/>Orders zote</div>
+                            <div className="bg-white p-4 rounded shadow text-center"><span className="text-3xl font-bold">{messages.length}</span><br/>Ujumbe wa mawasiliano</div>
+                            <div className="bg-white p-4 rounded shadow text-center"><span className="text-3xl font-bold">{PRODUCTS.length}</span><br/>Bidhaa</div>
+                        </div>
+                        <div className="flex gap-4 flex-wrap">
+                            <button onClick={() => setCurrentPage('adminOrders')} className="bg-indigo-600 text-white px-4 py-2 rounded">Dhibiti Maagizo</button>
+                            <button onClick={() => setCurrentPage('adminMessages')} className="bg-indigo-600 text-white px-4 py-2 rounded">Angalia Ujumbe</button>
+                        </div>
+                    </div>
+                );
+            };
+
+            const AdminOrdersPage = () => {
+                if (!currentUser || currentUser.role !== 'admin') return null;
+                const orders = getOrders();
+                return (
+                    <div className="container mx-auto px-4 py-8">
+                        <h2 className="text-2xl font-bold mb-4">Dhibiti Maagizo (Admin)</h2>
+                        <div className="overflow-x-auto">
+                            <table className="min-w-full bg-white border">
+                                <thead><tr className="bg-gray-200"><th className="p-2">ID</th><th>Mteja</th><th>Jumla</th><th>Status</th><th>Kitendo</th></tr></thead>
+                                <tbody>
+                                    {orders.map(order => (
+                                        <tr key={order.id} className="border-b">
+                                            <td className="p-2">{order.id}</td>
+                                            <td>{order.userEmail}</td>
+                                            <td>Tsh {order.total.toLocaleString()}</td>
+                                            <td><span className={`px-2 py-1 rounded text-white text-sm ${order.status === 'pending' ? 'bg-yellow-500' : order.status === 'paid' ? 'bg-blue-500' : order.status === 'shipped' ? 'bg-purple-500' : 'bg-green-500'}`}>{order.status}</span></td>
+                                            <td>
+                                                <select onChange={(e) => updateOrderStatus(order.id, e.target.value)} defaultValue={order.status} className="border p-1 rounded">
+                                                    <option value="pending">pending</option>
+                                                    <option value="paid">paid</option>
+                                                    <option value="shipped">shipped</option>
+                                                    <option value="delivered">delivered</option>
+                                                    <option value="cancelled">cancelled</option>
+                                                </select>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                );
+            };
+
+            const AdminMessagesPage = () => {
+                if (!currentUser || currentUser.role !== 'admin') return null;
+                const messages = getMessages();
+                return (
+                    <div className="container mx-auto px-4 py-8">
+                        <h2 className="text-2xl font-bold mb-4">Ujumbe kutoka kwa Wateja</h2>
+                        {messages.length === 0 && <p>Hakuna ujumbe bado.</p>}
+                        {messages.map((msg, idx) => (
+                            <div key={idx} className="bg-white p-4 rounded shadow mb-3">
+                                <div><strong>Jina:</strong> {msg.name}</div>
+                                <div><strong>Barua pepe:</strong> {msg.email}</div>
+                                <div><strong>Mada:</strong> {msg.subject}</div>
+                                <div><strong>Ujumbe:</strong> {msg.message}</div>
+                                <div className="text-xs text-gray-500 mt-1">{new Date(msg.date).toLocaleString()}</div>
+                            </div>
+                        ))}
+                    </div>
+                );
+            };
+
+            // Contact Form with storage
+            const ContactPage = () => {
+                const [form, setForm] = useState({ name: '', email: '', subject: '', message: '' });
+                const handleSubmit = (e) => {
+                    e.preventDefault();
+                    if (!form.name || !form.email || !form.message) return alert("Tafadhali jaza sehemu zote muhimu.");
+                    const newMsg = { ...form, date: new Date().toISOString() };
+                    const msgs = getMessages();
+                    saveMessages([newMsg, ...msgs]);
+                    alert("Ujumbe wako umetumwa! Tutakujibu haraka.");
+                    setForm({ name: '', email: '', subject: '', message: '' });
+                };
+                return (
+                    <div className="container mx-auto max-w-2xl px-4 py-8">
+                        <h2 className="text-2xl font-bold mb-4">Wasiliana Nasi</h2>
+                        <form onSubmit={handleSubmit} className="bg-white p-6 rounded shadow space-y-3">
+                            <input type="text" placeholder="Jina lako" className="w-full border p-2 rounded" value={form.name} onChange={e => setForm({...form, name: e.target.value})} required />
+                            <input type="email" placeholder="Barua pepe" className="w-full border p-2 rounded" value={form.email} onChange={e => setForm({...form, email: e.target.value})} required />
+                            <input type="text" placeholder="Mada (si lazima)" className="w-full border p-2 rounded" value={form.subject} onChange={e => setForm({...form, subject: e.target.value})} />
+                            <textarea rows="4" placeholder="Ujumbe wako..." className="w-full border p-2 rounded" value={form.message} onChange={e => setForm({...form, message: e.target.value})} required></textarea>
+                            <button type="submit" className="bg-indigo-600 text-white py-2 px-4 rounded">Tuma Ujumbe</button>
+                        </form>
+                    </div>
+                );
+            };
+
+            // Chatbot Component (fixed bottom)
+            const ChatbotWidget = () => {
+                const [isOpen, setIsOpen] = useState(false);
+                const [messages, setMessages] = useState([{ from: 'bot', text: "Habari! Mimi ni chatbot wa nguo. Uliza swali lolote kuhusu bei, ukubwa, au usafirishaji." }]);
+                const [input, setInput] = useState('');
+                const getBotReply = (userMsg) => {
+                    const lower = userMsg.toLowerCase();
+                    if (lower.includes('bei') || lower.includes('gharama') || lower.includes('shilingi')) return "Bei: T-shirt 15,000 Tsh, Jeans 45,000 Tsh, Kanzu 85,000 Tsh, Dress 55,000 Tsh.";
+                    if (lower.includes('ukubwa') || lower.includes('size')) return "Tuna sizes S, M, L, XL, XXL. Angalia size guide kwenye ukurasa wa bidhaa.";
+                    if (lower.includes('usafirishaji') || lower.includes('delivery')) return "Usafirishaji Dar es Salaam siku 1-2, mikoa mingine siku 3-5. Gharama 5,000 Tsh.";
+                    if (lower.includes('kurudi') || lower.includes('return')) return "Unaweza kurudisha bidhaa ndani ya siku 7 ikiwa haijavaliwa. Tunatoa refund kamili (demo).";
+                    if (lower.includes('asante')) return "Karibu sana! Unakaribishwa tena.";
+                    return "Samahani, siielewi swali lako. Tafadhali tumia fomu ya mawasiliano au simu 0756 123 456.";
+                };
+                const sendMessage = () => {
+                    if (!input.trim()) return;
+                    const userMsg = { from: 'user', text: input };
+                    setMessages(prev => [...prev, userMsg]);
+                    const replyText = getBotReply(input);
+                    setTimeout(() => {
+                        setMessages(prev => [...prev, { from: 'bot', text: replyText }]);
+                    }, 400);
+                    setInput('');
+                };
+                return (
+                    <div className="chatbot-container">
+                        {!isOpen && (
+                            <button onClick={() => setIsOpen(true)} className="bg-indigo-600 text-white p-3 rounded-full shadow-lg hover:bg-indigo-700">
+                                💬 Msaidizi
+                            </button>
+                        )}
+                        {isOpen && (
+                            <div className="chat-window">
+                                <div className="bg-indigo-600 text-white p-2 flex justify-between">
+                                    <span>Msaidizi wa Nguo (Bot)</span>
+                                    <button onClick={() => setIsOpen(false)} className="text-white font-bold">✖</button>
+                                </div>
+                                <div className="flex-1 overflow-y-auto p-2 flex flex-col">
+                                    {messages.map((msg, idx) => (
+                                        <div key={idx} className={`message-bubble ${msg.from === 'bot' ? 'bot-message' : 'user-message'}`}>
+                                            {msg.text}
+                                        </div>
+                                    ))}
+                                </div>
+                                <div className="p-2 border-t flex">
+                                    <input className="flex-1 border rounded-l p-1" value={input} onChange={e => setInput(e.target.value)} onKeyPress={e => e.key === 'Enter' && sendMessage()} placeholder="Andika ujumbe..." />
+                                    <button onClick={sendMessage} className="bg-indigo-600 text-white px-3 rounded-r">Tuma</button>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                );
+            };
+
+            // Render based on currentPage
+            let PageComponent;
+            switch (currentPage) {
+                case 'home': PageComponent = <HomePage />; break;
+                case 'cart': PageComponent = <CartPage />; break;
+                case 'checkout': PageComponent = <CheckoutPage />; break;
+                case 'login': PageComponent = <LoginPage />; break;
+                case 'register': PageComponent = <RegisterPage />; break;
+                case 'accountOrders': PageComponent = <AccountOrdersPage />; break;
+                case 'adminDashboard': PageComponent = <AdminDashboard />; break;
+                case 'adminOrders': PageComponent = <AdminOrdersPage />; break;
+                case 'adminMessages': PageComponent = <AdminMessagesPage />; break;
+                case 'contact': PageComponent = <ContactPage />; break;
+                default: PageComponent = <HomePage />;
+            }
+
+            return (
+                <div className="min-h-screen bg-gray-100">
+                    <Navbar />
+                    <div className="pb-16">
+                        {PageComponent}
+                    </div>
+                    <ChatbotWidget />
+                    {orderSuccess && <div className="fixed bottom-20 left-1/2 transform -translate-x-1/2 bg-green-600 text-white px-4 py-2 rounded shadow-lg">Order imewekwa!</div>}
+                </div>
+            );
+        };
+
+        ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+    </script>
+</body>
+</html>
